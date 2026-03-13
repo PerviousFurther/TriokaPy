@@ -56,6 +56,9 @@ However, there still have serial series which cannot estminate quite fit. Might 
 
 This implementation is based on the following research:
 
-1. **Framework:** Zhang, Z. (2014). [TROIKA: A General Framework for Heart Rate Monitoring Using Wrist-Type Photoplethysmographic Signals During Intensive Physical Exercise](https://arxiv.org/pdf/1409.5181).
-2. **Sparse Reconstruction:** Cotter, S. F., Rao, B. D., Engan, K., & Kreutz-Delgado, K. (2005). [Sparse solutions to linear inverse problems with multiple measurement vectors](https://www.google.com/search?q=https://www.researchgate.net/profile/Kjersti-Engan/publication/3319305_Sparse_solutions_to_linear_inverse_problems_with_multiple_measurement_vectors/links/0912f5092299976f26000000/Sparse-solutions-to-linear-inverse-problems-with-multiple-measurement-vectors.pdf). *IEEE Transactions on Signal Processing*, 53(7), 2477–2488.
+1. **Framework:** [Z. Zhang, Z. Pi, and B. Liu, “TROIKA: A general framework for
+ heart rate monitoring using wrist-type photoplethysmographic signals
+ during intensive physical exercise,” IEEE Transactions on Biomedical
+ Engineering, vol. 62, no. 2, pp. 522–531, 2015.](https://arxiv.org/pdf/1409.5181)
+2. **Sparse Reconstruction:** Cotter, S. F., Rao, B. D., Engan, K., & Kreutz-Delgado, K. (2005). [Sparse solutions to linear inverse problems with multiple measurement vectors IEEE Transactions on Signal Processing, 53(7), 2477–2488.](https://www.google.com/search?q=https://www.researchgate.net/profile/Kjersti-Engan/publication/3319305_Sparse_solutions_to_linear_inverse_problems_with_multiple_measurement_vectors/links/0912f5092299976f26000000/Sparse-solutions-to-linear-inverse-problems-with-multiple-measurement-vectors.pdf) 
 3. **Signal Decomposition:** Singular Spectrum Analysis with R.
