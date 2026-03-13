@@ -36,17 +36,32 @@ def load_ppg_mat(file_path, bpm_path):
     # 提取信号变量 'sig'
 
     # 获取各通道信号
-    ecg = sig[0, :]        # 第1行：ECG信号 [cite: 8]
+    # ecg = sig[0, :]        # 第1行：ECG信号 [cite: 8]
     ppg1 = sig[1, :]       # 第2行：PPG通道1 [cite: 9]
-    ppg2 = sig[2, :]       # 第3行：PPG通道2 [cite: 9]
-    acc_x = sig[3, :]      # 第4行：加速度 X轴 [cite: 10]
-    acc_y = sig[4, :]      # 第5行：加速度 Y轴 [cite: 10]
-    acc_z = sig[5, :]      # 第6行：加速度 Z轴 [cite: 10]
+    # ppg2 = sig[2, :]       # 第3行：PPG通道2 [cite: 9]
+    acc = sig[3:6, :]      # 第4行：加速度 X轴 [cite: 10]
+    label = io.loadmat(bpm_path)['BPM0'].flatten()
+    activity = np.concat([np.repeat(1, len(label))])
+    return {
+        "subject": 'IEEE-SPC-2015',
+        "ppg": ppg1,
+        "acc": acc,
+        "label": label,
+        "activity": activity
+    }
 
 def load():
     print('Begin reading data...')
     series = 'S1'
-    data = load_ppg_data(rf"datasets\PPG_FieldStudy\{series}\{series}.pkl")
+    # series = 'S2'
+    # series = 'S3'
+    # series = 'S4'
+    # series = 'S5'
+    # series = 'S6'
+    data = load_ppg_data(rf"datasets/PPG_FieldStudy/{series}/{series}.pkl")
+    # series = '03_TYPE02'
+    # data = load_ppg_mat(rf"datasets/IEEE_SPC_2015/Training_data/DATA_{series}.mat", 
+    #                     rf"datasets/IEEE_SPC_2015/Training_data/DATA_{series}_BPMTrace.mat")
     print('Finished loading data.')
     import gc; gc.collect()
 

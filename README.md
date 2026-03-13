@@ -34,6 +34,13 @@ tracker = Troika(N=4096, T=8.0, S=2.0)
 heart_rate_history = tracker.execute(ppg, acc, fs=25.0)
 
 ```
+
+The difference between paper and my implementation is:
+
+Regarding the SSA implementation, I followed the autogrouping procedure detailed in RSSA, specifically utilizing w-correlation and frequency-based grouping. Furthermore, drawing from the initialization approach in the JOSS paper, I incorporated a kurtosis-based selection criterion, constrained to a predefined range.
+
+These modifications result in a more robust and stable heart rate (HR) estimation.
+
 ## Results
 
 The TROIKA framework effectively mitigates motion artifacts by decomposing the PPG signal and reconstructing a sparse spectrum. The following image demonstrates a typical heart rate estimation result obtained using the [PPG-DaLiA](https://archive.ics.uci.edu/dataset/495/ppg+dalia) dataset (series 6 activity 1):

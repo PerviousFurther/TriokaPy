@@ -47,7 +47,7 @@ def _groups(Y, adj_mat):
                     stack.append(v)
         res_buffer[group_count] = current_sum
         group_count += 1
-    return res_buffer[:group_count].copy()
+    return res_buffer[:group_count]
 
 try:
     import matplotlib.pyplot as plt
@@ -243,14 +243,16 @@ class Troika:
         self._spt_kur = float(spt_valid_kurtosis)
 
 
-    def _preprocess(self, data, fs, ft=None):
-        data = ss.detrend(data)
+    def _preprocess(self, Y, fs, ft=None):
+        # Y = ss.detrend(data)
+        Y = np.asarray(Y)
+        Y = Y - np.mean(Y) / np.std(Y)
         match ft:
             case _:
                 sos = ss.butter(N=4, 
                     Wn=[self._low_cut_hz, self._high_cut_hz], fs=fs,
                     btype='bandpass', output='sos')
-                return np.asarray(ss.sosfiltfilt(sos, data))
+                return np.asarray(ss.sosfiltfilt(sos, Y))
 
 
 
@@ -292,8 +294,6 @@ class Troika:
         S  = S[:noise_index]
         U  = U[:, :noise_index]
         Vh = Vh[:noise_index]
-        
-        
         print(f'  S top {min(len(S), 10)}:\n   {S[:10]}{'...' if len(S) > 10 else ''}')
         
         Y_ugps = []
@@ -308,52 +308,81 @@ class Troika:
         print(f'  start grouping...')
 
         # Clustering singular value. 
-        #
-        # (From energy aspect.)
-        # S_diff = np.diff(S)
-        # grp_indices = []
-        # current_group = []
-        # for i in range(len(S_diff)):
-        #   if i > 0 and i < len(S_diff) - 1:
-        #       if S_diff[i - 1] < S_diff[i] and S_diff[i + 1] < S_diff[i]:
-        #           if len(current_group) > 0:
-        #               grp_indices.append(current_group)
-        #               current_group = []
-        #   current_group.append(i)
-        # if len(current_group) > 0:
-        #    grp_indices.append(current_group)
-        # print(f'   grouping result: {grp_indices[:8]}{'...' if len(grp_indices) > 8 else ''}')
-        # 
-        # Y_Ips = np.asarray([np.sum(Y_ugps[indices], axis=0) for indices in grp_indices])
-        
+        # (From singular value aspect.)
+        S_diff = np.diff(S)
+        grp_indices = []
+        current_group = []
+        for i in range(len(S_diff)):
+          if i > 0 and i < len(S_diff) - 1:
+              if S_diff[i - 1] < S_diff[i] and S_diff[i + 1] < S_diff[i]:
+                  if len(current_group) > 0:
+                      grp_indices.append(current_group)
+                      current_group = []
+          current_group.append(i)
+        if len(current_group) > 0:
+           grp_indices.append(current_group)
+        print(f'   grouping result: {grp_indices[:8]}{'...' if len(grp_indices) > 8 else ''}')
+        Y_Sgv = np.asarray([np.sum(Y_ugps[indices], axis=0) for indices in grp_indices])
+
         # Group by w-correlation. 
         # (This use the correlation between time series for clustering)
-        # 
         ws = np.concatenate([np.arange(1, L + 1), np.full(max(0, M - 2 * L + 1), L), np.arange(L - 1, 0, -1)])
-        W_Y = Y_ugps * ws
+        W_Y = Y_Sgv * ws
         mat_dot = W_Y @ W_Y.T
         mat_norms = 1 / np.linalg.norm(W_Y, axis=1, keepdims=True)
         mat_norms = mat_norms @ mat_norms.T
-        w_mat = mat_dot * mat_norms
-
+        w_rou = mat_dot * mat_norms
         print(f'   finish w-correlation caculation.')
-        # thresold = self._ssa_grp_thsd
-        # print(f'   thresold: {thresold}')
-        thresold = 0.80
-        # if self._ssa_grp_thsd != None:
-        adj_mat = w_mat > thresold
-        Y_Ips = _groups(Y_ugps, adj_mat)
-        
+
+        # Directly group by w-correlation matris.
+        # (Same effect with hiarchy clustering)
+        thresold = 0.85
+        adj_mat = w_rou > thresold
+        Y_Wgs = _groups(Y_Sgv, adj_mat)
+
+        # Clustering by hiarchy clustering.
+        # cor = 1 - np.abs(w_rou)
+        # from scipy.cluster.hierarchy import linkage, fcluster
+        # grps = fcluster(linkage(cor, method='average', metric='correlation'), 1 - thresold, 'distance')
+
+        # RSSA Algorithm 2.17
+        # (Caculate spectrum coefficients and judge what dominant frequency it locate in.)
+        wi = np.array([0.0, self._spt_low, self._spt_high, self._spt_high * 2, fs / 2])
+        use_ids = [1, 2]
+        bins = [[] for _ in range(len(wi) - 1)]
+        for yi, y in enumerate(Y_Wgs):
+            M = len(y)
+            yf = np.fft.rfft(y, n=N)
+            Nm_y = np.abs(yf) ** 2 / 2
+            percentage = Nm_y / np.sum(Nm_y)
+            max_idx = 0
+            max_val = -0.01
+            for i in range(len(wi) - 1):
+                low, high = wi[i:i+2] * N / fs
+                low = int(np.ceil(low))
+                high = int(np.floor(high))
+                val = np.sum(percentage[low:high])
+                if val > max_val:
+                    max_idx = i
+                    max_val = val
+            if max_val > 1e-2:
+                bins[max_idx].append(yi)
+        Y_Ips = []
+        for idx in use_ids:
+            for i in bins[idx]:
+                Y_Ips.append(Y_Wgs[i])
+        Y_Ips = np.asarray(Y_Ips)
+
         print(f'   finish clustering.')
         print(f'   num groups after clustering: {len(Y_Ips)}')
 
-        # Reconstruct
+        # Reconstruct.
         print(f'  start reconstructing...')
         
         # (Remove by indices).
         if acc is not None:
             acc = np.atleast_1d(acc)
-            acc_N = int(N // np.round(fs / acc_hz))
+            acc_N = int(N // np.floor(fs / acc_hz))
             acc_spts = [np.abs(np.fft.rfft(acc, n=acc_N)) for acc in acc]
             msks = np.zeros_like(acc_spts[0], dtype=bool)
             for ac in acc_spts:
@@ -368,6 +397,10 @@ class Troika:
             for hz in exclude_hz:
                 index = int(np.round(hz * N / fs))
                 msks[index] = True
+                for v in range(2):    
+                # for v in range(int(np.ceil(0.02 * N / hz))):
+                    msks[min(index + v, len(msks) - 1)] = True
+                    msks[max(index - v, 0)] = True
         else:
             msks = np.zeros_like(ppg_freqs)
             exclude_hz = []
@@ -380,10 +413,10 @@ class Troika:
 
         print(f'   finish mask build.\n'
               f'    signal have these frequencies will be exclude:\n'
-              f'    {exclude_hz[:10]}{'...' if len(exclude_hz) > 10 else ' '}')
+              f'     {np.where(msks)[0][:10] * fs / N}{'...' if len(exclude_hz) > 10 else ' '}')
 
         Y = []
-        for i, y in enumerate(Y_Ips):
+        for i, y in enumerate(Y_Sgv):
             spts = np.abs(np.fft.rfft(y, n=N))
             ids = ss.find_peaks(spts, 0.5 * np.max(spts))[0]
             print(f'    group [{i}]: spectrum have following dominate frequencies:\n'
@@ -392,16 +425,16 @@ class Troika:
               
             spts = np.zeros_like(spts, dtype=bool)
             spts[ids] = True
-            if not np.logical_and(msks, spts).any(): Y.append(y)
-            else: print('     [DISCARD] inside accelations\' frequency.')
+            if np.logical_and(msks, spts).any(): print('   [DISCARD]')
+            else: Y.append(y)
 
         if len(Y) == 0:
             print(f'    [WARNING] No any peak can be found in current time window!')
-            Y = Y_Ips
+            Y = Y_Sgv
         print(f'    num of final signal components: {len(Y)}')
         print(f'   finish removing noisy components.')
 
-        return np.sum(np.asarray(Y), axis=0), Y_Ips, Y_ugps, ppg_freqs
+        return np.sum(np.asarray(Y), axis=0), Y_Sgv, Y_ugps, ppg_freqs
 
 
 
@@ -515,20 +548,21 @@ class Troika:
 
             # Verification
             tau   = int(max(self._spt_tau * N / fs, 1))
-            theta = int(max(self._spt_theta * N / fs, 3 * tau))
+            theta = int(max(self._spt_theta * N / fs, 3))
             
-            # if N_ba - N_prev >= (theta):
-            #     Nww = N_ba
-            #     N_ba = N_prev + tau
-            #     large_change = 1
-            # elif N_ba - N_prev <= (-theta):
-            #     Nww = N_ba
-            #     N_ba = N_prev - tau
-            #     large_change = -1
-            if abs(N_ba - N_prev) >= theta:
+            if N_ba - N_prev >= (theta):
                 Nww = N_ba
-                N_ba = N_prev
-                large_change = np.sign(Nww - N_prev)
+                N_ba = N_prev + tau
+                large_change = 1
+            elif N_ba - N_prev <= (-theta):
+                Nww = N_ba
+                N_ba = N_prev - tau
+                large_change = -1
+                
+            # if abs(N_ba - N_prev) >= theta:
+            #     Nww = N_ba
+            #     N_ba = N_prev
+            #     large_change = np.sign(Nww - N_prev)
 
             if large_change:
                 print(f'  theta: {theta / N * fs}(hz):({theta}), tau: {tau / N * fs}(hz):({tau})')
@@ -606,107 +640,111 @@ class Troika:
         delta_s = int(np.round(self._spt_ds * N / fs))
         last_bpm_hz = hint_init_hz 
         N_prev = int(np.round(last_bpm_hz * N / fs)) if last_bpm_hz is not None else None
-        
-        for ep in range(0, (data_len - window_len) // ppg_step + 1):
-            print(f'\nBegin epsiode {ep}:')
-            ppg_begin = ep * ppg_step
-            ppg_end = min(data_len, ppg_begin + window_len)
-            ppg_raw = ppg[ppg_begin:ppg_end]
-            ppg_view = np.asarray(self._preprocess(ppg_raw, fs, ft='butter'))
-            if acc is not None:
-                acc_begin = ep * acc_step # type: ignore
-                acc_end = min(len(acc[0]), acc_begin + acc_step) # type: ignore
-                acc_view = np.asarray([self._preprocess(ac[acc_begin:acc_end], fs, ft='butter') for ac in acc])
-            else:
-                acc_view = None
             
-            # A. Signal decomposition.
-            print(f' A. Signal decomposition...')
-            cleaned, Y_grouped, Y_ungrouped, ppg_freqs = \
-               self._ssa(ppg_view, acc_view, fs, fs, last_bpm_hz)
-            cleaned_filtered = self._preprocess(cleaned, fs, ft='butter')
-            # cleaned_filtered = cleaned
-            # cleaned_filtered = ppg_view
-
-            # B. Temporal difference.
-            print(f' B. Temporal difference...')
-            # diffed = None
-            # if last_bpm_hz is not None:
-            #     diffed = np.diff(cleaned_filtered, n=2)
-            # else:
-            #     diffed = None
-            diffed = np.diff(cleaned_filtered, n=2)
-
-            # C. SSR
-            print(f' C. Sparse Signal Reconstruction...')
-            r_spectrums, freqs = self._sparse_signal_reconstruction(diffed if diffed is not None else cleaned_filtered, fs)
-            
-            # D. Spectrum peak tracking.
-            print(f' D. Spectrum peak tracking...')
-            N_prev, h, delta_s, large_change = self._spectrum_peak_tracking(r_spectrums, fs, history_bpm_hz, N_prev, h, delta_s)
-
-
-            # Plot 
-            if plt_enable and plot and large_change:
-                print(' plotting...')
-                ids = ss.find_peaks(r_spectrums)[0]
-                hz = (ids[np.argmax(r_spectrums[ids])]) * fs / N
-                _plot_components((None, r_spectrums), fs, 
-                                 f"{folder}/ssr/result_{ep}.png", 
-                                 low_cut=self._low_cut_hz, high_cut=self._high_cut_hz, 
-                                 spectrum_vlines=[hz, last_bpm_hz if last_bpm_hz is not None else 0.0, history_bpm_hz[-1]], 
-                                 freqs_input=freqs)
-                _plot_components((history_bpm_hz, None), fs, 
-                                 f"{folder}/estimate/history_{ep}.png")
-                
-                if ppg_freqs is not None:
-                    # _plot_w_mat(w_mat, None, f"cache/w_mat_{ep}.png")
-                    # print('  finish w-mat')
-                    if Y_grouped is not None:
-                        _plot_components([_plot_data_from_time_series(s, n=N) for s in Y_grouped], fs,
-                                         f'{folder}/grouped/component_{ep}.png', low_cut=0.4, high_cut=8.0, 
-                                         freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
-                    print('  finish grouped.')
-
-                    if Y_ungrouped is not None:
-                        _plot_components([_plot_data_from_time_series(s, n=N) for s in Y_ungrouped], fs,
-                                         f'{folder}/ungrouped/component_{ep}.png', low_cut=0.4, high_cut=8.0, 
-                                         freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
-                    print('  finish ungrouped.')
-
-                    plot_together = []
-                    if ppg_raw is not None:
-                        plot_together.append(ppg_raw)
-                    if ppg_view is not None:
-                        plot_together.append(ppg_view)
-                    if cleaned_filtered is not None:
-                        plot_together.append(cleaned_filtered)
-                    if diffed is not None:
-                        filled_diff = np.pad(diffed, (0, len(cleaned_filtered) - len(diffed)), mode='constant', constant_values=(0, 0))
-                        plot_together.append(filled_diff)
-                    if plot_together:
-                        _plot_components([_plot_data_from_time_series(s, n=N) for i, s in enumerate(plot_together)], fs,
-                                         f"{folder}/ssa/comparation_{ep}.png", 
-                                         low_cut=self._low_cut_hz * 0.8, high_cut=self._high_cut_hz * 1.4, 
-                                         freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
-                        
-                    print('  finish ssa result comparation plot.')
-
+        for ep in range(0, (data_len - window_len) // ppg_step + 1): 
+            try:
+                print(f'\nBegin epsiode {ep}:')
+                ppg_begin = ep * ppg_step
+                ppg_end = min(data_len, ppg_begin + window_len)
+                ppg_raw = ppg[ppg_begin:ppg_end]
+                ppg_view = np.asarray(self._preprocess(ppg_raw, fs, ft='butter'))
                 if acc is not None:
-                    for i, ac in enumerate(acc_view): # type: ignore
-                        # print(f'thresold: {thresold:.4f}')、
-                        s = np.abs(np.fft.rfft(ac, n=N))
-                        m = np.max(s)
-                        ids = ss.find_peaks(s, .5 * m)[0]
-                        _plot_components((ac, s), fs,
-                                    f"{folder}/acc/bandpass_{i}_{ep}.png",
-                                    low_cut=self._low_cut_hz * 0.8, high_cut=self._high_cut_hz * 1.4,
-                                    spectrum_hlines=[0.5*m, m],
-                                    spectrum_vlines=ids / N * fs)
-                    print(f'finish acc.')
-
-            last_bpm_hz = None if N_prev is None else N_prev * fs / N 
-
+                    acc_begin = ep * acc_step # type: ignore
+                    acc_end = min(len(acc[0]), acc_begin + acc_step) # type: ignore
+                    acc_view = np.asarray([self._preprocess(ac[acc_begin:acc_end], fs, ft='butter') for ac in acc])
+                else:
+                    acc_view = None
+                
+                # A. Signal decomposition.
+                print(f' A. Signal decomposition...')
+                cleaned, Y_grouped, Y_ungrouped, ppg_freqs = \
+                    self._ssa(ppg_view, acc_view, fs, fs, last_bpm_hz)
+                cleaned_filtered = self._preprocess(cleaned, fs, ft='butter')
+                # cleaned_filtered = cleaned
+                # cleaned_filtered = ppg_view
+        
+                # B. Temporal difference.
+                print(f' B. Temporal difference...')
+                # diffed = None
+                # if last_bpm_hz is not None:
+                #     diffed = np.diff(cleaned_filtered, n=2)
+                # else:
+                #     diffed = None
+                diffed = np.diff(cleaned_filtered, n=2)
+        
+                # C. SSR
+                print(f' C. Sparse Signal Reconstruction...')
+                r_spectrums, freqs = self._sparse_signal_reconstruction(diffed if diffed is not None else cleaned_filtered, fs)
+                
+                # D. Spectrum peak tracking.
+                print(f' D. Spectrum peak tracking...')
+                N_prev, h, delta_s, large_change = self._spectrum_peak_tracking(r_spectrums, fs, history_bpm_hz, N_prev, h, delta_s)
+        
+        
+                # Plot 
+                if plt_enable and plot and large_change:
+                    print(' plotting...')
+                    ids = ss.find_peaks(r_spectrums)[0]
+                    hz = (ids[np.argmax(r_spectrums[ids])]) * fs / N
+                    _plot_components((None, r_spectrums), fs, 
+                                        f"{folder}/ssr/result_{ep}.png", 
+                                        low_cut=self._low_cut_hz, high_cut=self._high_cut_hz, 
+                                        spectrum_vlines=[hz, last_bpm_hz if last_bpm_hz is not None else 0.0, history_bpm_hz[-1]], 
+                                        freqs_input=freqs)
+                    _plot_components((history_bpm_hz, None), fs, 
+                                        f"{folder}/estimate/history_{ep}.png")
+                    
+                    if ppg_freqs is not None:
+                        # _plot_w_mat(w_mat, None, f"cache/w_mat_{ep}.png")
+                        # print('  finish w-mat')
+                        if Y_grouped is not None:
+                            _plot_components([_plot_data_from_time_series(s, n=N) for s in Y_grouped], fs,
+                                                f'{folder}/grouped/component_{ep}.png', low_cut=0.4, high_cut=8.0, 
+                                                freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
+                        print('  finish grouped.')
+        
+                        if Y_ungrouped is not None:
+                            _plot_components([_plot_data_from_time_series(s, n=N) for s in Y_ungrouped], fs,
+                                                f'{folder}/ungrouped/component_{ep}.png', low_cut=0.4, high_cut=8.0, 
+                                                freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
+                        print('  finish ungrouped.')
+        
+                        plot_together = []
+                        if ppg_raw is not None:
+                            plot_together.append(ppg_raw)
+                        if ppg_view is not None:
+                            plot_together.append(ppg_view)
+                        if cleaned_filtered is not None:
+                            plot_together.append(cleaned_filtered)
+                        if diffed is not None:
+                            filled_diff = np.pad(diffed, (0, len(cleaned_filtered) - len(diffed)), mode='constant', constant_values=(0, 0))
+                            plot_together.append(filled_diff)
+                        if plot_together:
+                            _plot_components([_plot_data_from_time_series(s, n=N) for i, s in enumerate(plot_together)], fs,
+                                                f"{folder}/ssa/comparation_{ep}.png", 
+                                                low_cut=self._low_cut_hz * 0.8, high_cut=self._high_cut_hz * 1.4, 
+                                                freqs_input=ppg_freqs, spectrum_vlines=history_bpm_hz[-1])
+                            
+                        print('  finish ssa result comparation plot.')
+        
+                    if acc is not None:
+                        for i, ac in enumerate(acc_view): # type: ignore
+                            # print(f'thresold: {thresold:.4f}')、
+                            s = np.abs(np.fft.rfft(ac, n=N))
+                            m = np.max(s)
+                            ids = ss.find_peaks(s, .5 * m)[0]
+                            _plot_components((ac, s), fs,
+                                        f"{folder}/acc/bandpass_{i}_{ep}.png",
+                                        low_cut=self._low_cut_hz * 0.8, high_cut=self._high_cut_hz * 1.4,
+                                        spectrum_hlines=[0.5*m, m],
+                                        spectrum_vlines=ids / N * fs)
+                        print(f'finish acc.')
+        
+                last_bpm_hz = None if N_prev is None else N_prev * fs / N 
+            except np.linalg.LinAlgError:
+                print(' [ERROR] linalg error! fill with last value.')
+                history_bpm_hz.append(history_bpm_hz[-1])
+        
         return np.asarray(history_bpm_hz)
     
 

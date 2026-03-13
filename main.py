@@ -5,8 +5,6 @@ from scipy import stats  # 用于计算 Pearson 相关系数
 
 import os
 from Troika import Troika
-from Joss import Joss
-# from troika.troika import Troika
 
 T = 8
 S = 2
@@ -16,17 +14,23 @@ low_cut = 0.5
 high_cut = 4
 low_gate = 0.8
 high_gate = 2.5
-is_joss = False
-is_joss = True
-if is_joss:
+
+# kind = 0
+kind = 1
+# kind = 2
+if kind == 0:
     estiminator = Joss(N=N, T=T, S=S, 
                        low_cut=low_cut, hight_cut=high_cut,
                        ssr_iter=5, 
                        spt_init_low_gate_hz=low_gate, spt_init_high_gate_hz=high_gate)
-else:
+    
+elif kind == 1:
     estiminator = Troika(N=N, L=L, delta_hz=0.3, T=T, S=S, 
-                         low_cut=low_cut, high_cut=high_cut, 
+                         low_cut=low_cut, high_cut=high_cut,
+                         spt_theta_hz=0.08, 
                          spt_init_low_gate_hz=low_gate, spt_init_high_gate_hz=high_gate)
+else:
+    estiminator = RandomForest(T=T, S=S)
 
 data, ppg_fs, acc_fs, series = misc.load.load()
 
@@ -34,7 +38,7 @@ ppg:np.ndarray = data['ppg']
 acc:np.ndarray = data['acc']
 label:np.ndarray = data['label']
 
-kind_folder = f'cache/{'joss' if is_joss else 'troika'}'
+kind_folder = f'cache/{estiminator.__class__.__name__}'
 series_folder = f'{kind_folder}/{series}' 
 if not os.path.exists(kind_folder):
     os.mkdir(kind_folder)
@@ -114,10 +118,11 @@ while index < len(activity):
         bpm = estiminator.execute(ppg_view,
                              acc_view,
                              25,
-                             plot=True,
+                             plot=False,
                              folder=prefix,
                              # hint_init_hz=label[label_begin] / 60
-                             ) * 60
+                             )
+        bpm = np.asarray(bpm) * 60
         hr_label = label[label_begin:label_end]
 
         # 长度对齐 (防止滑动窗口产生的1-2个样本差异)
